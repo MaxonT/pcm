@@ -1,0 +1,43 @@
+name: pcm-static-asan-reconfigure
+on:
+  push:
+    branches: ['tmp/ci-*']
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify probe reconfigure
+        shell: bash
+        run: |
+          set -eu
+          cp src/CMakeLists.txt /tmp/fixed-cmake.txt
+          git show HEAD^:src/CMakeLists.txt > src/CMakeLists.txt
+          cat > /tmp/pcm-cxx <<'WRAPPER'
+          #!/bin/sh
+          for arg in "$@"; do
+            if [ "$arg" = "-static-libasan" ] && [ -f /tmp/no-static-libasan ]; then exit 1; fi
+          done
+          exec /usr/bin/g++ "$@"
+          WRAPPER
+          chmod +x /tmp/pcm-cxx
+          touch /tmp/no-static-libasan
+          cmake -S . -B /tmp/pcm-build -DCMAKE_CXX_COMPILER=/tmp/pcm-cxx -DPCM_NO_ASAN=OFF -DPCM_NO_STATIC_LIBASAN=OFF > /tmp/missing.log
+          grep 'Using dynamic libasan' /tmp/missing.log
+          rm /tmp/no-static-libasan
+          cmake -S . -B /tmp/pcm-build > /tmp/stale.log
+          grep 'Using dynamic libasan' /tmp/stale.log
+          cp /tmp/fixed-cmake.txt src/CMakeLists.txt
+          cmake -S . -B /tmp/pcm-build > /tmp/present.log
+          grep 'Using static libasan' /tmp/present.log
+          touch /tmp/no-static-libasan
+          cmake -S . -B /tmp/pcm-build > /tmp/fallback.log
+          grep 'Using dynamic libasan' /tmp/fallback.log
+          cmake -S . -B /tmp/pcm-build -DPCM_NO_STATIC_LIBASAN=ON > /tmp/dynamic.log
+          grep 'Using dynamic libasan' /tmp/dynamic.log
+          ! grep 'Performing Test PCM_STATIC_LIBASAN_AVAILABLE' /tmp/dynamic.log
+          cmake -S . -B /tmp/pcm-build -DPCM_NO_ASAN=ON > /tmp/disabled.log
+          grep 'AddressSanitizer is disabled' /tmp/disabled.log
+          ! grep 'Performing Test PCM_STATIC_LIBASAN_AVAILABLE' /tmp/disabled.log
