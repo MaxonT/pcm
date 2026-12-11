@@ -1,0 +1,34 @@
+name: PCM reconfigure verification
+on:
+  push:
+    branches: ['tmp/ci-pcm1064-reconfigure-*']
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify fallback and retry in one build directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/pcm-gxx-switch <<'WRAPPER'
+          #!/bin/bash
+          if [[ -e /tmp/pcm-reject-static ]]; then
+            for arg in "$@"; do
+              [[ "$arg" == '-static-libasan' ]] && exit 1
+            done
+          fi
+          exec /usr/bin/g++ "$@"
+          WRAPPER
+          chmod +x /tmp/pcm-gxx-switch
+          touch /tmp/pcm-reject-static
+          CC=gcc CXX=/tmp/pcm-gxx-switch cmake -S . -B /tmp/pcm-reconfigure -DPCM_NO_ASAN=OFF -DPCM_NO_STATIC_LIBASAN=OFF > /tmp/pcm-first.log 2>&1
+          grep -q 'falling back to dynamic libasan' /tmp/pcm-first.log
+          grep -q 'PCM_NO_STATIC_LIBASAN:BOOL=OFF' /tmp/pcm-reconfigure/CMakeCache.txt
+          grep -q -- '-lasan' /tmp/pcm-reconfigure/src/CMakeFiles/PCM_SHARED.dir/link.txt
+          rm /tmp/pcm-reject-static
+          cmake -S . -B /tmp/pcm-reconfigure > /tmp/pcm-second.log 2>&1
+          grep -q 'PCM_STATIC_LIBASAN_AVAILABLE:INTERNAL=1' /tmp/pcm-reconfigure/CMakeCache.txt
+          grep -q -- '-static-libasan' /tmp/pcm-reconfigure/src/CMakeFiles/pcm.dir/link.txt
+          echo 'Confirmed dynamic fallback with missing static runtime and static selection after runtime becomes available on reconfigure'
