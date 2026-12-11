@@ -1,0 +1,45 @@
+name: PCM check state verification
+on:
+  push:
+    branches: ['tmp/ci-pcm1064-state-*']
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check flags and sanitizer fallback on reconfigure
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/CMakeLists.txt')
+          s = p.read_text()
+          anchor = '            cmake_pop_check_state()\n'
+          assert s.count(anchor) == 1
+          assertion = '            if(NOT CMAKE_REQUIRED_FLAGS STREQUAL "-DPCM_PROBE_SENTINEL=1")\n                message(FATAL_ERROR "required flags were not restored")\n            endif()\n'
+          p.write_text(s.replace(anchor, anchor + assertion))
+          PY
+          cat > /tmp/pcm-gxx-switch <<'WRAPPER'
+          #!/bin/bash
+          for arg in "$@"; do
+            if [[ "$arg" == '-static-libasan' ]]; then
+              printf '%s\n' "$*" >> /tmp/pcm-probe-args
+              [[ -e /tmp/pcm-reject-static ]] && exit 1
+            fi
+          done
+          exec /usr/bin/g++ "$@"
+          WRAPPER
+          chmod +x /tmp/pcm-gxx-switch
+          touch /tmp/pcm-reject-static
+          CC=gcc CXX=/tmp/pcm-gxx-switch cmake -S . -B /tmp/pcm-reconfigure -DPCM_NO_ASAN=OFF -DPCM_NO_STATIC_LIBASAN=OFF -DCMAKE_REQUIRED_FLAGS=-DPCM_PROBE_SENTINEL=1 > /tmp/pcm-first.log 2>&1
+          grep -q 'falling back to dynamic libasan' /tmp/pcm-first.log
+          grep -q 'PCM_NO_STATIC_LIBASAN:BOOL=OFF' /tmp/pcm-reconfigure/CMakeCache.txt
+          grep -q -- '-lasan' /tmp/pcm-reconfigure/src/CMakeFiles/PCM_SHARED.dir/link.txt
+          grep -q -- '-DPCM_PROBE_SENTINEL=1' /tmp/pcm-probe-args
+          rm /tmp/pcm-reject-static
+          cmake -S . -B /tmp/pcm-reconfigure > /tmp/pcm-second.log 2>&1
+          grep -q 'PCM_STATIC_LIBASAN_AVAILABLE:INTERNAL=1' /tmp/pcm-reconfigure/CMakeCache.txt
+          grep -q -- '-static-libasan' /tmp/pcm-reconfigure/src/CMakeFiles/pcm.dir/link.txt
+          echo 'Fallback, re-probe, caller flags in probe, and restoration checked'
