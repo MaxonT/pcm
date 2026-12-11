@@ -1,0 +1,46 @@
+name: PCM sanitizer feedback validation
+on:
+  push:
+    branches: ['tmp/ci-*']
+jobs:
+  sanitizer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Reproduce and verify CMake paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp src/CMakeLists.txt /tmp/pcm-fixed-cmake.txt
+          git show e8156115b420c162c0b2c678b0cc1595f3cf8242:src/CMakeLists.txt > src/CMakeLists.txt
+          CC=clang CXX=clang++ cmake -S . -B /tmp/pcm-before -DPCM_NO_ASAN=OFF -DPCM_NO_STATIC_LIBASAN=OFF > /tmp/pcm-before.log 2>&1
+          grep -q -- '-lasan' /tmp/pcm-before/src/CMakeFiles/PCM_SHARED.dir/link.txt
+          echo 'Confirmed old Clang configuration links -lasan'
+          cp /tmp/pcm-fixed-cmake.txt src/CMakeLists.txt
+          CC=clang CXX=clang++ cmake -S . -B /tmp/pcm-clang -DPCM_NO_ASAN=OFF -DPCM_NO_STATIC_LIBASAN=OFF > /tmp/pcm-clang.log 2>&1
+          if grep -q -- '-lasan' /tmp/pcm-clang/src/CMakeFiles/PCM_SHARED.dir/link.txt; then
+            echo 'Unexpected GNU libasan in Clang shared library link'; exit 1
+          fi
+          if grep -q 'PCM_STATIC_LIBASAN_AVAILABLE' /tmp/pcm-clang/CMakeCache.txt; then
+            echo 'Unexpected GCC-only probe under Clang'; exit 1
+          fi
+          CC=gcc CXX=g++ cmake -S . -B /tmp/pcm-gcc -DPCM_NO_ASAN=OFF -DPCM_NO_STATIC_LIBASAN=OFF > /tmp/pcm-gcc.log 2>&1
+          grep -q 'PCM_STATIC_LIBASAN_AVAILABLE:INTERNAL=1' /tmp/pcm-gcc/CMakeCache.txt
+          grep -q -- '-static-libasan' /tmp/pcm-gcc/src/CMakeFiles/pcm.dir/link.txt
+          cat > /tmp/pcm-gxx-no-static <<'WRAPPER'
+          #!/bin/bash
+          for arg in "$@"; do
+            if [[ "$arg" == -static-libasan ]]; then exit 1; fi
+          done
+          exec /usr/bin/g++ "$@"
+          WRAPPER
+          chmod +x /tmp/pcm-gxx-no-static
+          CC=gcc CXX=/tmp/pcm-gxx-no-static cmake -S . -B /tmp/pcm-gcc-fallback -DPCM_NO_ASAN=OFF -DPCM_NO_STATIC_LIBASAN=OFF > /tmp/pcm-fallback.log 2>&1
+          grep -q 'falling back to dynamic libasan' /tmp/pcm-fallback.log
+          grep -q -- '-lasan' /tmp/pcm-gcc-fallback/src/CMakeFiles/PCM_SHARED.dir/link.txt
+          echo 'Clang, GCC static, and simulated GCC fallback configuration checks passed'
+      - name: Build shared library with Clang
+        run: cmake --build /tmp/pcm-clang --target PCM_SHARED --parallel 2

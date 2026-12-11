@@ -71,11 +71,12 @@ if(UNIX)  # LINUX, FREE_BSD
             # Not every distribution ships the static libasan (libasan.a), and the failure would
             # otherwise only show up at link time: check at configuration time and fall back.
             include(CheckCXXSourceCompiles)
-            set(CMAKE_REQUIRED_FLAGS_SAVED "${CMAKE_REQUIRED_FLAGS}")
+            set(PCM_REQUIRED_FLAGS_SAVED "${CMAKE_REQUIRED_FLAGS}")
             set(CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS} -fsanitize=address -static-libasan")
             unset(PCM_STATIC_LIBASAN_AVAILABLE CACHE)
             check_cxx_source_compiles("int main() { return 0; }" PCM_STATIC_LIBASAN_AVAILABLE)
-            set(CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS_SAVED}")
+            set(CMAKE_REQUIRED_FLAGS "${PCM_REQUIRED_FLAGS_SAVED}")
+            unset(PCM_REQUIRED_FLAGS_SAVED)
             if(NOT PCM_STATIC_LIBASAN_AVAILABLE)
                 message(STATUS "Static libasan (-static-libasan) cannot be linked on this system, falling back to dynamic libasan")
                 set(PCM_NO_STATIC_LIBASAN ON)
